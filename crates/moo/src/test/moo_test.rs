@@ -191,7 +191,9 @@ impl MooTest {
     pub fn compare(&self, other: &MooTest, return_first: bool) -> Vec<MooComparison> {
         let mut differences = Vec::new();
 
-        if self.final_state.regs != other.final_state.regs {
+        if self.final_state.regs != other.final_state.regs
+            || self.final_state.register_mask != other.final_state.register_mask
+        {
             push_or_return!(differences, MooComparison::RegisterMismatch, return_first);
         }
         if self.cycles.len() != other.cycles.len() {
@@ -662,6 +664,16 @@ impl MooTest {
     ///      test hash will be recalculated from the test data. The test hash will be recalculated if
     ///      missing, regardless of this flag.
     pub fn write<WS: Write + Seek>(&self, index: usize, writer: &mut WS, preserve_hash: bool) -> BinResult<()> {
+        self.write_with_bus_encoding(index, writer, preserve_hash, false)
+    }
+
+    pub(crate) fn write_with_bus_encoding<WS: Write + Seek>(
+        &self,
+        index: usize,
+        writer: &mut WS,
+        preserve_hash: bool,
+        legacy_bus_status: bool,
+    ) -> BinResult<()> {
         let mut test_buffer = Cursor::new(Vec::new());
 
         // Write the test chunk body.
@@ -697,6 +709,10 @@ impl MooTest {
         (self.cycles.len() as u32).write_le(&mut cycle_buffer)?;
         // Write all the cycles to the cycle buffer.
         for cycle in &self.cycles {
+            let mut cycle = *cycle;
+            if legacy_bus_status {
+                cycle.swap_legacy_bus_status();
+            }
             cycle.write(&mut cycle_buffer)?;
         }
 

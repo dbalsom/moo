@@ -49,8 +49,8 @@ pub struct MooCycleState {
     /// lower 8 bits are valid. For CPUs with a 16-bit data bus, the upper, lower, or both bytes
     /// may be valid depending on the value of A0 and the BHE pin.
     pub data_bus: u16,
-    /// The raw bus state byte for this cycle. This value is decoded based on the CPU type to
-    /// determine the actual [MooBusState].
+    /// The CPU-specific bus status for this cycle. [MooTestFile](crate::prelude::MooTestFile)
+    /// translates the legacy 8088/8086/V20/V30 file encoding to pin values when reading.
     pub bus_state: u8,
     /// The raw T-state value for this cycle. This value is decoded to determine the actual
     /// [MooTState].
@@ -64,6 +64,13 @@ pub struct MooCycleState {
 }
 
 impl MooCycleState {
+    /// The legacy encoding swaps HALT with MEMR and CODE with MEMW. The same
+    /// permutation converts in either direction. Preserve the upper bits.
+    pub(crate) fn swap_legacy_bus_status(&mut self) {
+        const SWAP: [u8; 8] = [0, 1, 2, 5, 6, 3, 4, 7];
+        self.bus_state = (self.bus_state & !7) | SWAP[(self.bus_state & 7) as usize];
+    }
+
     /// A constant mask for the ALE (Address Latch Enable) pin in the pins0 field.
     pub const PIN_ALE: u8 = 0b0000_0001;
     /// A constant mask for the BHE (Bus High Enable) pin in the pins0 field.
@@ -72,6 +79,12 @@ impl MooCycleState {
     pub const PIN_READY: u8 = 0b0000_0100;
     /// A constant mask for the LOCK pin in the pins0 field.
     pub const PIN_LOCK: u8 = 0b0000_1000;
+    /// A constant mask for the INTR pin in the pins0 field (since MOO 1.2).
+    pub const PIN_INTR: u8 = 0b0001_0000;
+    /// A constant mask for the NMI pin in the pins0 field (since MOO 1.2).
+    pub const PIN_NMI: u8 = 0b0010_0000;
+    /// A constant mask for the BUSY pin in the pins0 field (since MOO 1.2).
+    pub const PIN_BUSY: u8 = 0b0100_0000;
 
     /// A constant mask for the MRDC (Memory Read) bit in the memory_status field.
     pub const MRDC_BIT: u8 = 0b0000_0100;
@@ -97,6 +110,21 @@ impl MooCycleState {
     #[inline]
     pub fn ale(&self) -> bool {
         self.pins0 & MooCycleState::PIN_ALE != 0
+    }
+    /// Returns true if the INTR pin is high.
+    #[inline]
+    pub fn intr(&self) -> bool {
+        self.pins0 & Self::PIN_INTR != 0
+    }
+    /// Returns true if the NMI pin is high, not whether an interrupt edge occurred.
+    #[inline]
+    pub fn nmi(&self) -> bool {
+        self.pins0 & Self::PIN_NMI != 0
+    }
+    /// Returns true if the captured BUSY pin level is high.
+    #[inline]
+    pub fn busy(&self) -> bool {
+        self.pins0 & Self::PIN_BUSY != 0
     }
     /// Returns the current T-state of the CPU during this cycle.
     #[inline]

@@ -201,6 +201,11 @@ impl MooTestFile {
         (self.major_version, self.minor_version)
     }
 
+    fn uses_legacy_bus_status(&self) -> bool {
+        use MooCpuType::*;
+        self.version() < (1, 2) && matches!(self.cpu_type, Intel8088 | Intel8086 | NecV20 | NecV30)
+    }
+
     pub fn set_version(&mut self, major_opt: Option<u8>, minor_opt: Option<u8>) {
         if let Some(major) = major_opt {
             if major > MOO_MAJOR_VERSION {
@@ -362,6 +367,7 @@ impl MooTestFile {
             ))),
         })?;
 
+        let legacy_bus_status = new_file.uses_legacy_bus_status();
         // Read chunks until exhausted.
         loop {
             if test_num == header.test_count as usize {
@@ -531,7 +537,10 @@ impl MooTestFile {
                                 let cycle_count: u32 = BinRead::read_le(&mut test_reader)?;
                                 //log::debug!("Reading {} cycles", cycle_count);
                                 for _ in 0..cycle_count {
-                                    let cycle_state = MooCycleState::read(&mut test_reader)?;
+                                    let mut cycle_state = MooCycleState::read(&mut test_reader)?;
+                                    if legacy_bus_status {
+                                        cycle_state.swap_legacy_bus_status();
+                                    }
                                     cycle_vec.push(cycle_state);
                                 }
                             }
@@ -598,6 +607,7 @@ impl MooTestFile {
         let mut new_state = MooTestState {
             s_type,
             regs: MooRegisters::default_opt(cpu_type),
+            register_mask: None,
             descriptors: None,
             queue: Vec::new(),
             ea: None,
@@ -652,6 +662,18 @@ impl MooTestFile {
                     let regs = MooRegisters32::read(reader)?;
                     new_state.regs = MooRegisters::ThirtyTwo(regs);
                     have_regs = true;
+                }
+                MooChunkType::RegisterMask16 | MooChunkType::RegisterMask32 => {
+                    if !matches!(s_type, MooStateType::Final) || new_state.register_mask.is_some() {
+                        return Err(binrw::Error::AssertFail {
+                            pos: reader.stream_position()?,
+                            message: "Duplicate register mask or mask outside FINA".into(),
+                        });
+                    }
+                    new_state.register_mask = Some(match next_chunk.chunk_type {
+                        MooChunkType::RegisterMask16 => MooRegisters::Sixteen(MooRegisters16::read(reader)?),
+                        _ => MooRegisters::ThirtyTwo(MooRegisters32::read(reader)?),
+                    });
                 }
                 MooChunkType::Ram => {
                     // Read the RAM chunk.
@@ -736,9 +758,10 @@ impl MooTestFile {
         file_writer.write_all(&cursor.into_inner())?;
 
         // Write all the tests.
+        let legacy_bus_status = self.uses_legacy_bus_status();
         for (ti, test) in self.tests.iter().enumerate() {
             let mut cursor = Cursor::new(Vec::<u8>::new());
-            test.write(ti, &mut cursor, preserve_hash)?;
+            test.write_with_bus_encoding(ti, &mut cursor, preserve_hash, legacy_bus_status)?;
             file_writer.write_all(&cursor.into_inner())?;
         }
 

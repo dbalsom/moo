@@ -122,3 +122,12 @@ And then validate your final RAM state to your emulator's memory:
 ## Examples
 
 See the included example program `mootest.cpp` for a working of accessing test data.
+
+## Changelog
+
+### MOO 1.2
+
+- Added MOO 1.2 support, retaining compatibility with MOO 1.0 and 1.1.
+- `cycle.bus_status` exposes S0-S2 pin values on 8088/8086/V20/V30,
+  translating older file encodings automatically.
+- Added INTR, NMI and BUSY pin levels to `cycle.pin_bitfield0` (bits 4, 5 and 6).

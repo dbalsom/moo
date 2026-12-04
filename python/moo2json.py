@@ -47,7 +47,9 @@ REG_ORDER_386 = [
 SEGMENT_MAP    = {0: "ES", 1: "SS", 2: "CS", 3: "DS", 4: "--"}
 EA_SEGMENT_MAP  = {0: "CS", 1: "SS", 2: "DS", 3: "ES", 4: "FS", 5: "GS", 6: "-BAD-", 7: "-BAD-"}
 
-BUS_STATUS_MAP = {0: "INTA", 1: "IOR", 2: "IOW", 3: "MEMR", 4: "MEMW", 5: "HALT", 6: "CODE", 7: "PASV"}
+# MOO 1.2 captures store the 8086 S2:S1:S0 pins. Older SST binaries used an enum.
+BUS_STATUS_MAP = {0: "INTA", 1: "IOR", 2: "IOW", 3: "HALT", 4: "CODE", 5: "MEMR", 6: "MEMW", 7: "PASV"}
+LEGACY_BUS_STATUS_MAP = {0: "INTA", 1: "IOR", 2: "IOW", 3: "MEMR", 4: "MEMW", 5: "HALT", 6: "CODE", 7: "PASV"}
 BUS_STATUS_286_MAP = {
     0x0:  'IRQA', 0x1: 'PASV', 0x2: 'PASV', 0x3: 'PASV',
     0x4:  'HALT', 0x5: 'MEMR', 0x6: 'MEMW', 0x7: 'PASV',
@@ -55,7 +57,7 @@ BUS_STATUS_286_MAP = {
     0xC:  'PASV', 0xD: 'CODE', 0xE: 'PASV', 0xF: 'PASV'
 }
 BUS_STATUS_386_MAP = {0: "INTA", 1: "PASV", 2: "IOR", 3: "IOW", 4: "CODE", 5: "HALT", 6: "MEMR", 7: "MEMW"}
-T_STATE_MAP      = {0: "Ti", 1: "T1", 2: "T2", 3: "T3", 4: "T4"}
+T_STATE_MAP      = {0: "Ti", 1: "T1", 2: "T2", 3: "T3", 4: "T4", 5: "Tw"}
 T_STATE_286_MAP  = {0: "Ti", 1: "Ts", 2: "Tc"}
 T_STATE_386_MAP  = {0: "Ti", 1: "T1", 2: "T2"}
 QUEUE_OP_MAP     = {0: "-", 1: "F", 2: "E", 3: "S"}
@@ -155,6 +157,9 @@ def decode_cpu_state(mv: memoryview, offset: int, length: int, cpu_name: str) ->
         if tag=='REGS' or tag == 'RG32':
             regs, _ = decode_regs(mv, offset, sublen, cpu_name)
             state['regs'] = regs
+        elif tag in ('RMSK', 'RM32'):
+            masks, _ = decode_regs(mv, offset, sublen, cpu_name)
+            state['rmask'] = masks
         elif tag=='RAM ':
             ram, _ = decode_ram(mv, offset, sublen)
             state['ram'] = ram
@@ -168,7 +173,7 @@ def decode_cpu_state(mv: memoryview, offset: int, length: int, cpu_name: str) ->
         offset += sublen
     return state, offset
 
-def decode_cycles(mv: memoryview, offset: int, length: int, cpu_name: str) -> tuple[list,int]:
+def decode_cycles(mv: memoryview, offset: int, length: int, cpu_name: str, bus_status_map=BUS_STATUS_MAP) -> tuple[list,int]:
     """
     Decode the CYCL chunk from a MOO file.
     Returns a list of cycles and the new offset.
@@ -210,7 +215,7 @@ def decode_cycles(mv: memoryview, offset: int, length: int, cpu_name: str) -> tu
                            decode_bitfield3(io_bf),
                            bhe,
                            dbus,
-                           BUS_STATUS_MAP.get(bus_i,'PASV'),
+                           bus_status_map.get(bus_i,'PASV'),
                            T_STATE_MAP.get(t_i & 0x07,'Ti'),
                            QUEUE_OP_MAP.get(qop_i,'-'),
                            qread])
@@ -227,10 +232,11 @@ def parse_moo_bytes(data: bytes) -> tuple[str,list[dict]]:
     hlen = struct.unpack_from('<I', mv, offset)[0]; offset +=4
     header = mv[offset:offset+hlen]; offset+=hlen
 
-    version    = header[0]
+    major, minor = header[:2]
+    bus_status_map = LEGACY_BUS_STATUS_MAP if (major, minor) < (1, 2) else BUS_STATUS_MAP
     test_count = struct.unpack_from('<I', header, 4)[0]
     cpu_name   = bytes(header[8:12]).decode('ascii').rstrip()
-    print(f"   Version: {version}, Test count: {test_count} Cpu type: {cpu_name}")
+    print(f"   Version: {major}.{minor}, Test count: {test_count} Cpu type: {cpu_name}")
 
     tests = []
 
@@ -256,7 +262,7 @@ def parse_moo_bytes(data: bytes) -> tuple[str,list[dict]]:
                     st, _ = decode_cpu_state(mv, poff, slen, cpu_name)
                     test['initial' if subt=='INIT' else 'final'] = st
                 elif subt=='CYCL':
-                    cycs, _ = decode_cycles(mv, poff, slen, cpu_name)
+                    cycs, _ = decode_cycles(mv, poff, slen, cpu_name, bus_status_map)
                     test['cycles'] = cycs
                 elif subt=='HASH':
                     raw = mv[poff:poff+slen].tobytes()
@@ -307,18 +313,18 @@ def write_condensed(tests: list[dict], out_path: str):
                     st = item[key]
                     f.write(f'{" " * (JSON_INDENT * 2)}"{key}": ' + '{\n')
                     # sub-fields in fixed order
-                    SUB_ORDER = ['regs', 'ea', 'ram', 'queue']
+                    SUB_ORDER = ['regs', 'rmask', 'ea', 'ram', 'queue']
                     sub_present = [s for s in SUB_ORDER if s in st]
                     for si, sk in enumerate(sub_present):
                         is_last_sub = (si == len(sub_present) - 1)
                         sub_comma   = '' if is_last_sub else ','
                         val = st[sk]
 
-                        if sk == 'regs':
+                        if sk in ('regs', 'rmask'):
                             indent_level = JSON_INDENT * 3
                             regs_json = json.dumps(val, indent=JSON_INDENT)
                             indented = regs_json.replace('\n', f'\n{" " * (indent_level)}')
-                            f.write(f'{" " * indent_level}"regs": {indented}{sub_comma}\n')
+                            f.write(f'{" " * indent_level}"{sk}": {indented}{sub_comma}\n')
 
                         elif sk == 'ea':
                             ea_json = json.dumps(val, indent=JSON_INDENT)

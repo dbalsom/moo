@@ -23,3 +23,10 @@ if(USE_ZLIB)
 else()
     message(STATUS "ZLIB support disabled")
 endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(v12_8086_test v12_8086_test.cpp)
+    add_test(NAME v12_8086 COMMAND v12_8086_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/../crates/moo/tests/test_data/v1_2_8086.MOO")
+endif()

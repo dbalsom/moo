@@ -51,7 +51,7 @@
 /// The maximum major version number of the MOO file format supported by this crate
 pub const MOO_MAJOR_VERSION: u8 = 1;
 /// The maximum minor version number of the MOO file format supported by this crate
-pub const MOO_MINOR_VERSION: u8 = 1;
+pub const MOO_MINOR_VERSION: u8 = 2;
 
 pub mod prelude;
 pub mod registers;

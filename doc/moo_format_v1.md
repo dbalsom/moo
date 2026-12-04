@@ -1,11 +1,19 @@
 ![moo_reading_01](../img/cow_reading_01.png)
 
-# MOO File Format Specification, Version 1.1
+# MOO File Format Specification, Version 1.2
 
 This document describes the structure of the **MOO** test file format used by CPU tests for the 8088, 8086, V20, V30,
 80186, 80286 and 80386 CPUs. **MOO** stands for **Machine Opcode Operation File**.
 
 All fields are little-endian.
+
+### Changes in MOO 1.2
+
+- The `CYCL` bus status byte for the 8088, 8086, V20 and V30 now uses the CPU's S2, S1 and S0 pin
+  values directly. Versions 1.0 and 1.1 use the [legacy bus status encoding](#8088-8086-v20-v30-bus-status-decode).
+- Pin bitfield #0 in each `CYCL` record adds `INTR` at bit 4, `NMI` at bit 5,
+  and `BUSY` at bit 6 for WAIT tests.
+  The cycle record remains 15 bytes; all other MOO 1.1 layouts are unchanged.
 
 ### Changes in MOO 1.1
 
@@ -94,8 +102,8 @@ The typical structure of a `MOO` file is:
     - `386E`
         - Tests captured with the 386EX
 
-The `MOO ` header payload is at least 12 bytes as of file version 1.1, but may grow in future versions.
-The current version of `MOO ` is version 1.1. Additional chunk types may be added without incrementing the format
+The `MOO ` header payload is at least 12 bytes as of file version 1.2, but may grow in future versions.
+The current version of `MOO ` is version 1.2. Additional chunk types may be added without incrementing the format
 version. Version increments will be reserved for changes to existing chunk types.
 
 ## Top-Level Chunks:
@@ -183,7 +191,7 @@ The `BYTS` chunk has a redundant length field to accomodate expansion.
 |--------------|--------------|---------------------------------------------------------------|
 | Chunk Type   | 4            | `ASCII_ID` of `INIT` or `FINA`                                |
 | Chunk Length | 4            | `uint32` length of payload containing all following subchunks |
-| Payload      | variable     | `REGS`, `RG32`, `RAM `, `QUEU`, `EA32` subchunks              |
+| Payload      | variable     | `REGS`, `RG32`, `RMSK`, `RM32`, `RAM `, `QUEU`, `EA32` subchunks              |
 
 - CPU state snapshots (initial and final).
 - Payload consists of further subchunks of the following possible types:
@@ -410,8 +418,16 @@ See the section [Enumerations and Bitfields](#enumerations-and-bitfields) below 
 | 1   | `BHE` pin   |
 | 2   | `READY` pin |
 | 3   | `LOCK` pin  |
+| 4   | `INTR` pin  |
+| 5   | `NMI` pin   |
+| 6   | `BUSY` pin  |
+| 7   | Reserved    |
 
-- The 8088, 8086, V20 and V30 tests only contain the `ALE` pin in this field.
+- `INTR` and `NMI` were added in MOO 1.2; bits 4 and 5 are reserved in MOO 1.0/1.1.
+  Each bit records the pin level: 0 is low, 1 is high. Both signals are active-high.
+- `BUSY` at bit 6 records the sampled pin level for WAIT tests: 0 is low, 1 is high.
+  Bit 6 is reserved in MOO 1.0/1.1.
+- Bit 7 is reserved and must be written as zero.
 - ****NOTE:** On 80386, `ALE` is synthesized by the inverse of the `ADS` pin, which was active-low.
 
 ### Pin Bitfield #1 (`pin_bitfield1`)
@@ -419,8 +435,9 @@ See the section [Enumerations and Bitfields](#enumerations-and-bitfields) below 
 | Bit | Description |
 |-----|-------------|
 | 0   | BHE pin*    |
+| 1-7 | Reserved    |
 
-- *This pin is valid on 8086 and V30. For the 286 and 386, it was moved to pin_bitfield0.
+- *This pin is valid on 8086 and V30. For the 286 and 386, it was moved to pin_bitfield0 bit 1.
 
 ### Segment Status (`segment_status`)
 
@@ -448,23 +465,31 @@ See the section [Enumerations and Bitfields](#enumerations-and-bitfields) below 
 
 ### Bus Status (`bus_status`)
 
-- An bitfield representing the bus status pins of the CPU.
-- On 8088, 8086, V20 and V30, this is an octal value encoding the CPU's S0-S2 status pins.
+- A bitfield representing the bus status pins of the CPU.
+- On the 8088, 8086, V20 and V30, MOO 1.2 stores `S2`in bit 2, `S1` in bit 1 and `S0` in bit 0.
 - On 80286, this value is an encoding of S0, S1, M/IO and COD/INTA lines.
 - On 80386, this value is synthesized from the R, W, M/IO, and C/D lines.
 
 #### 8088, 8086, V20, V30 Bus Status Decode
 
-| Value | Abbreviation | Meaning               |
-|-------|--------------|-----------------------|
-| 0     | "INTA"       | Interrupt Acknowledge |
-| 1     | "IOR"        | IO Read               |
-| 2     | "IOW"        | IO Write              |
-| 3     | "MEMR"       | Memory Read           |
-| 4     | "MEMW"       | Memory Write          |
-| 5     | "HALT"       | Halt                  |
-| 6     | "CODE"       | Code Fetch            |
-| 7     | "PASV"       | Passive               |
+An unfortunate bug in an early Python JSON-to-MOO converter that produced MOO 1.0 files swapped the
+encodings for `HALT` and `MEMR`, and for `CODE` and `MEMW`, and produced incorrectly encoded bus
+status values.
+
+All MOO 1.2 files should encode 808X bus status as the raw encoding of `S2`, `S1` and `S0`.
+
+Use the file header version to select the column when decoding or writing a `CYCL` record.
+
+| S2 S1 S0 | MOO 1.2 | MOO 1.0 / 1.1 | Abbreviation | Meaning               |
+|----------|---------|---------------|--------------|-----------------------|
+| `000`    | 0       | 0             | `INTA`       | Interrupt Acknowledge |
+| `001`    | 1       | 1             | `IOR`        | IO Read               |
+| `010`    | 2       | 2             | `IOW`        | IO Write              |
+| `011`    | 3       | 5             | `HALT`       | Halt                  |
+| `100`    | 4       | 6             | `CODE`       | Code Fetch            |
+| `101`    | 5       | 3             | `MEMR`       | Memory Read           |
+| `110`    | 6       | 4             | `MEMW`       | Memory Write          |
+| `111`    | 7       | 7             | `PASV`       | Passive               |
 
 #### 80286 Bus Status Decode
 

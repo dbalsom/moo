@@ -39,6 +39,8 @@ pub struct MooTestState {
     pub s_type: MooStateType,
     /// The CPU registers for this state.
     pub regs: MooRegisters,
+    /// Per-test register comparison masks (RMSK/RM32), present only in FINA.
+    pub register_mask: Option<MooRegisters>,
     /// The segment descriptors for this state, if applicable.
     pub descriptors: Option<MooDescriptors>,
     /// The effective address information for this state, if applicable.
@@ -70,6 +72,7 @@ impl MooTestState {
         Self {
             s_type,
             regs,
+            register_mask: None,
             descriptors: None,
             ea,
             queue,
@@ -113,9 +116,19 @@ impl MooTestState {
         let chunk_type = MooChunkType::from(&self.regs);
         chunk_type.write(&mut state_buffer, &self.regs)?;
 
+        if let Some(mask) = &self.register_mask {
+            match mask {
+                MooRegisters::Sixteen(regs) => MooChunkType::RegisterMask16.write(&mut state_buffer, regs)?,
+                MooRegisters::ThirtyTwo(regs) => MooChunkType::RegisterMask32.write(&mut state_buffer, regs)?,
+            }
+        }
+
         // Write the initial queue, if not empty.
         if !self.queue.is_empty() {
-            MooChunkType::QueueState.write(&mut state_buffer, &self.queue)?;
+            MooChunkType::QueueState.write(&mut state_buffer, &crate::types::chunks::MooBytesChunk {
+                len: self.queue.len() as u32,
+                bytes: self.queue.clone(),
+            })?;
         }
 
         // Write the EA chunk, if present.

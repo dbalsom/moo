@@ -26,4 +26,4 @@
 
 ## MOO Format Specification
 
-See the documentation for the [current MOO specification, v1.1](/doc/moo_format_v1.md)
+See the documentation for the [current MOO specification, v1.2](/doc/moo_format_v1.md)
