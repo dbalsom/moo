@@ -459,7 +459,7 @@ public:
             case CPUV20:
             case CPUV30:
             {
-                const char* names[] = {"INTA", "IOR", "IOW", "MEMR", "MEMW", "HALT", "CODE", "PASV"};
+                const char* names[] = {"INTA", "IOR", "IOW", "HALT", "CODE", "MEMR", "MEMW", "PASV"};
                 if (status < 8)
                     return names[status];
                 break;
