@@ -9,6 +9,7 @@
 ## Parser implementations
 
 - **Rust**: A Rust crate for working with MOO files, `moo-rs`, is available in [/crates/moo](/crates/moo).
+- **C**: A single-header C99 reader for MOO 1.0 through 1.2 is available in [/c](/c).
 - **C++**: A single-header MOO parser is available in [/cpp](/cpp)
 
 ## MOO Utilities (Mootilities?)
